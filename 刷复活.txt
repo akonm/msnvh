@@ -1,0 +1,937 @@
+--// 
+--// 复活道具复制脚本 作者：upio
+--// 方法发现者：lolcat
+--// 
+
+--// 服务
+local Players = game:GetService("Players")
+local StarterGui = game:GetService("StarterGui")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TextChatService = game:GetService("TextChatService")
+local VirtualInputManager = Instance.new("VirtualInputManager")
+
+--// 远程事件
+local RemotesFolder = ReplicatedStorage.RemotesFolder
+local ReviveFriendEvent = RemotesFolder.ReviveFriend
+local ObtainReviveEvent = RemotesFolder.ObtainGiftedRevive
+
+--// 玩家变量
+local LocalPlayer = Players.LocalPlayer
+local OtherPlayer
+
+--// 游戏数据
+local LatestRoom = ReplicatedStorage.GameData.LatestRoom
+local Revives = LocalPlayer.PlayerGui.TopbarUI.Topbar.StatsTopbarHandler.StatModules.Revives.RevivesVal
+
+--// 常量
+local AccountToDuplicateTo = ""
+local DuplicationAmount = 1000
+local IsMainAccount = false
+local DuplicationCount = DuplicationAmount
+local Title = "复活复制助手"
+local PacketPrefix = "ReviveDupe_"
+
+--// 复制状态相关
+local IsOtherAccountInitialized = false
+local IsGiftingRevive = false
+local ReviveObtainedAmount = 0
+local DupeProgress = 0
+local ScriptStarted = false
+local ConfigSaved = false
+
+--// 统一界面
+local MainUI = Instance.new("ScreenGui")
+MainUI.Name = "ReviveDupeUI"
+MainUI.ResetOnSpawn = false
+MainUI.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+local MainFrame = Instance.new("Frame")
+MainFrame.Name = "MainFrame"
+MainFrame.Size = UDim2.new(0, 400, 0, 380)
+MainFrame.Position = UDim2.new(0.5, -200, 0.5, -190)
+MainFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
+MainFrame.BorderSizePixel = 0
+MainFrame.Parent = MainUI
+
+-- 添加阴影效果
+local Shadow = Instance.new("ImageLabel")
+Shadow.Name = "Shadow"
+Shadow.Size = UDim2.new(1, 30, 1, 30)
+Shadow.Position = UDim2.new(0, -15, 0, -15)
+Shadow.BackgroundTransparency = 1
+Shadow.Image = "rbxasset://textures/ui/GuiImagePlaceholder.png"
+Shadow.ImageColor3 = Color3.fromRGB(0, 0, 0)
+Shadow.ImageTransparency = 0.5
+Shadow.ScaleType = Enum.ScaleType.Slice
+Shadow.SliceCenter = Rect.new(10, 10, 10, 10)
+Shadow.ZIndex = 0
+Shadow.Parent = MainFrame
+
+local MainCorner = Instance.new("UICorner")
+MainCorner.CornerRadius = UDim.new(0, 12)
+MainCorner.Parent = MainFrame
+
+local TitleBar = Instance.new("Frame")
+TitleBar.Name = "TitleBar"
+TitleBar.Size = UDim2.new(1, 0, 0, 40)
+TitleBar.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
+TitleBar.BorderSizePixel = 0
+TitleBar.Parent = MainFrame
+
+local TitleCorner = Instance.new("UICorner")
+TitleCorner.CornerRadius = UDim.new(0, 12)
+TitleCorner.Parent = TitleBar
+
+local TitleLabel = Instance.new("TextLabel")
+TitleLabel.Name = "TitleLabel"
+TitleLabel.Size = UDim2.new(1, -50, 1, 0)
+TitleLabel.Position = UDim2.new(0, 10, 0, 0)
+TitleLabel.BackgroundTransparency = 1
+TitleLabel.Text = "⚙️ 复活复制助手"
+TitleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+TitleLabel.TextSize = 14
+TitleLabel.Font = Enum.Font.GothamBold
+TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
+TitleLabel.Parent = TitleBar
+
+-- 最小化按钮
+local MinimizeButton = Instance.new("TextButton")
+MinimizeButton.Name = "MinimizeButton"
+MinimizeButton.Size = UDim2.new(0, 28, 0, 28)
+MinimizeButton.Position = UDim2.new(1, -66, 0, 6)
+MinimizeButton.BackgroundColor3 = Color3.fromRGB(100, 100, 100)
+MinimizeButton.Text = "_"
+MinimizeButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+MinimizeButton.TextSize = 12
+MinimizeButton.Font = Enum.Font.GothamBold
+MinimizeButton.Parent = TitleBar
+
+local MinimizeCorner = Instance.new("UICorner")
+MinimizeCorner.CornerRadius = UDim.new(0, 8)
+MinimizeCorner.Parent = MinimizeButton
+
+MinimizeButton.MouseButton1Click:Connect(function()
+    MainFrame.Visible = not MainFrame.Visible
+end)
+
+-- 返回/关闭按钮
+local BackButton = Instance.new("TextButton")
+BackButton.Name = "BackButton"
+BackButton.Size = UDim2.new(0, 28, 0, 28)
+BackButton.Position = UDim2.new(1, -34, 0, 6)
+BackButton.BackgroundColor3 = Color3.fromRGB(255, 150, 50)
+BackButton.Text = "⬅"
+BackButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+BackButton.TextSize = 12
+BackButton.Font = Enum.Font.GothamBold
+BackButton.Parent = TitleBar
+
+local BackButtonCorner = Instance.new("UICorner")
+BackButtonCorner.CornerRadius = UDim.new(0, 8)
+BackButtonCorner.Parent = BackButton
+
+-- 返回按钮悬停效果
+BackButton.MouseEnter:Connect(function()
+    BackButton.BackgroundColor3 = Color3.fromRGB(255, 170, 70)
+end)
+
+BackButton.MouseLeave:Connect(function()
+    if ConfigSaved and not ScriptStarted then
+        BackButton.BackgroundColor3 = Color3.fromRGB(255, 150, 50)
+    else
+        BackButton.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
+    end
+end)
+
+-- 返回按钮点击事件
+BackButton.MouseButton1Click:Connect(function()
+    -- 如果还在配置阶段或脚本未启动，则返回配置
+    if not ConfigSaved or not ScriptStarted then
+        if ConfigSaved then
+            -- 返回配置界面
+            ConfigSection.Visible = true
+            StatusSection.Visible = false
+            StartButton.Visible = true
+            DebugLogFrame.Visible = false
+            
+            -- 重置配置状态
+            ConfigSaved = false
+            
+            -- 更新按钮外观为关闭按钮
+            BackButton.Text = "X"
+            BackButton.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
+            
+            AddDebugLog("返回配置界面", "info")
+            
+            StarterGui:SetCore("SendNotification", {
+                Title = "返回配置",
+                Text = "已返回配置界面，请重新输入信息",
+                Duration = 3
+            })
+        else
+            -- 直接关闭
+            MainUI.Enabled = false
+        end
+    else
+        -- 脚本已启动，只能关闭
+        MainUI.Enabled = false
+    end
+end)
+
+-- 配置区域
+local ConfigSection = Instance.new("Frame")
+ConfigSection.Name = "ConfigSection"
+ConfigSection.Size = UDim2.new(1, -20, 0, 180)
+ConfigSection.Position = UDim2.new(0, 10, 0, 50)
+ConfigSection.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+ConfigSection.BorderSizePixel = 0
+ConfigSection.Parent = MainFrame
+
+local ConfigSectionCorner = Instance.new("UICorner")
+ConfigSectionCorner.CornerRadius = UDim.new(0, 10)
+ConfigSectionCorner.Parent = ConfigSection
+
+local ConfigContent = Instance.new("Frame")
+ConfigContent.Name = "Content"
+ConfigContent.Size = UDim2.new(1, -20, 1, -10)
+ConfigContent.Position = UDim2.new(0, 10, 0, 5)
+ConfigContent.BackgroundTransparency = 1
+ConfigContent.Parent = ConfigSection
+
+-- 主账号用户名标签
+local MainAccountLabel = Instance.new("TextLabel")
+MainAccountLabel.Name = "MainAccountLabel"
+MainAccountLabel.Size = UDim2.new(1, 0, 0, 25)
+MainAccountLabel.Position = UDim2.new(0, 0, 0, 0)
+MainAccountLabel.BackgroundTransparency = 1
+MainAccountLabel.Text = "主账号用户名 (接收复活的账号):"
+MainAccountLabel.TextColor3 = Color3.fromRGB(220, 220, 220)
+MainAccountLabel.TextSize = 14
+MainAccountLabel.Font = Enum.Font.Gotham
+MainAccountLabel.TextXAlignment = Enum.TextXAlignment.Left
+MainAccountLabel.Parent = ConfigContent
+
+-- 主账号输入框
+local MainAccountInput = Instance.new("TextBox")
+MainAccountInput.Name = "MainAccountInput"
+MainAccountInput.Size = UDim2.new(1, 0, 0, 32)
+MainAccountInput.Position = UDim2.new(0, 0, 0, 25)
+MainAccountInput.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
+MainAccountInput.BorderSizePixel = 0
+MainAccountInput.Text = ""
+MainAccountInput.PlaceholderText = "输入主账号的用户名..."
+MainAccountInput.TextColor3 = Color3.fromRGB(255, 255, 255)
+MainAccountInput.PlaceholderColor3 = Color3.fromRGB(150, 150, 150)
+MainAccountInput.TextSize = 12
+MainAccountInput.Font = Enum.Font.Gotham
+MainAccountInput.ClearTextOnFocus = false
+MainAccountInput.Parent = ConfigContent
+
+local MainAccountCorner = Instance.new("UICorner")
+MainAccountCorner.CornerRadius = UDim.new(0, 8)
+MainAccountCorner.Parent = MainAccountInput
+
+-- 输入框焦点效果
+MainAccountInput.Focused:Connect(function()
+    MainAccountInput.BackgroundColor3 = Color3.fromRGB(55, 55, 60)
+end)
+
+MainAccountInput.FocusLost:Connect(function()
+    MainAccountInput.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
+end)
+
+-- 复活数量标签
+local AmountLabel = Instance.new("TextLabel")
+AmountLabel.Name = "AmountLabel"
+AmountLabel.Size = UDim2.new(1, 0, 0, 20)
+AmountLabel.Position = UDim2.new(0, 0, 0, 70)
+AmountLabel.BackgroundTransparency = 1
+AmountLabel.Text = "复制数量:"
+AmountLabel.TextColor3 = Color3.fromRGB(220, 220, 220)
+AmountLabel.TextSize = 12
+AmountLabel.Font = Enum.Font.Gotham
+AmountLabel.TextXAlignment = Enum.TextXAlignment.Left
+AmountLabel.Parent = ConfigContent
+
+-- 复活数量输入框
+local AmountInput = Instance.new("TextBox")
+AmountInput.Name = "AmountInput"
+AmountInput.Size = UDim2.new(1, 0, 0, 32)
+AmountInput.Position = UDim2.new(0, 0, 0, 95)
+AmountInput.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
+AmountInput.BorderSizePixel = 0
+AmountInput.Text = "1000"
+AmountInput.PlaceholderText = "输入要复制的数量..."
+AmountInput.TextColor3 = Color3.fromRGB(255, 255, 255)
+AmountInput.PlaceholderColor3 = Color3.fromRGB(150, 150, 150)
+AmountInput.TextSize = 12
+AmountInput.Font = Enum.Font.Gotham
+AmountInput.ClearTextOnFocus = false
+AmountInput.Parent = ConfigContent
+
+local AmountCorner = Instance.new("UICorner")
+AmountCorner.CornerRadius = UDim.new(0, 8)
+AmountCorner.Parent = AmountInput
+
+-- 数量输入框焦点效果
+AmountInput.Focused:Connect(function()
+    AmountInput.BackgroundColor3 = Color3.fromRGB(55, 55, 60)
+end)
+
+AmountInput.FocusLost:Connect(function()
+    AmountInput.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
+    -- 验证输入
+    local num = tonumber(AmountInput.Text)
+    if not num or num <= 0 then
+        AmountInput.Text = "1000"
+    end
+end)
+
+-- 提示信息
+local HintLabel = Instance.new("TextLabel")
+HintLabel.Name = "HintLabel"
+HintLabel.Size = UDim2.new(1, 0, 0, 35)
+HintLabel.Position = UDim2.new(0, 0, 0, 135)
+HintLabel.BackgroundTransparency = 1
+HintLabel.Text = "💡 提示: 两个账号都需要运行此脚本\n⚠️ 请仔细检查用户名，点击开始后可返回修改"
+HintLabel.TextColor3 = Color3.fromRGB(255, 200, 100)
+HintLabel.TextSize = 10
+HintLabel.Font = Enum.Font.Gotham
+HintLabel.TextXAlignment = Enum.TextXAlignment.Left
+HintLabel.TextWrapped = true
+HintLabel.Parent = ConfigContent
+
+-- 状态区域
+local StatusSection = Instance.new("Frame")
+StatusSection.Name = "StatusSection"
+StatusSection.Size = UDim2.new(1, -20, 0, 180)
+StatusSection.Position = UDim2.new(0, 10, 0, 50)
+StatusSection.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+StatusSection.BorderSizePixel = 0
+StatusSection.Visible = false
+StatusSection.Parent = MainFrame
+
+local StatusSectionCorner = Instance.new("UICorner")
+StatusSectionCorner.CornerRadius = UDim.new(0, 10)
+StatusSectionCorner.Parent = StatusSection
+
+local StatusContent = Instance.new("Frame")
+StatusContent.Name = "StatusContent"
+StatusContent.Size = UDim2.new(1, -20, 1, -10)
+StatusContent.Position = UDim2.new(0, 10, 0, 5)
+StatusContent.BackgroundTransparency = 1
+StatusContent.Parent = StatusSection
+
+local StatusLabel = Instance.new("TextLabel")
+StatusLabel.Name = "StatusLabel"
+StatusLabel.Size = UDim2.new(1, 0, 0, 25)
+StatusLabel.Position = UDim2.new(0, 0, 0, 0)
+StatusLabel.BackgroundTransparency = 1
+StatusLabel.Text = "状态: 等待配置..."
+StatusLabel.TextColor3 = Color3.fromRGB(255, 200, 100)
+StatusLabel.TextSize = 13
+StatusLabel.Font = Enum.Font.Gotham
+StatusLabel.TextXAlignment = Enum.TextXAlignment.Left
+StatusLabel.Parent = StatusContent
+
+local ConnectionLabel = Instance.new("TextLabel")
+ConnectionLabel.Name = "ConnectionLabel"
+ConnectionLabel.Size = UDim2.new(1, 0, 0, 25)
+ConnectionLabel.Position = UDim2.new(0, 0, 0, 30)
+ConnectionLabel.BackgroundTransparency = 1
+ConnectionLabel.Text = "对接状态: 未连接"
+ConnectionLabel.TextColor3 = Color3.fromRGB(255, 100, 100)
+ConnectionLabel.TextSize = 13
+ConnectionLabel.Font = Enum.Font.Gotham
+ConnectionLabel.TextXAlignment = Enum.TextXAlignment.Left
+ConnectionLabel.Parent = StatusContent
+
+local OtherPlayerLabel = Instance.new("TextLabel")
+OtherPlayerLabel.Name = "OtherPlayerLabel"
+OtherPlayerLabel.Size = UDim2.new(1, 0, 0, 25)
+OtherPlayerLabel.Position = UDim2.new(0, 0, 0, 60)
+OtherPlayerLabel.BackgroundTransparency = 1
+OtherPlayerLabel.Text = "对方账号: 等待中..."
+OtherPlayerLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
+OtherPlayerLabel.TextSize = 13
+OtherPlayerLabel.Font = Enum.Font.Gotham
+OtherPlayerLabel.TextXAlignment = Enum.TextXAlignment.Left
+OtherPlayerLabel.Parent = StatusContent
+
+local ProgressLabel = Instance.new("TextLabel")
+ProgressLabel.Name = "ProgressLabel"
+ProgressLabel.Size = UDim2.new(1, 0, 0, 25)
+ProgressLabel.Position = UDim2.new(0, 0, 0, 90)
+ProgressLabel.BackgroundTransparency = 1
+ProgressLabel.Text = "复制进度: 0 / " .. DuplicationCount
+ProgressLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
+ProgressLabel.TextSize = 13
+ProgressLabel.Font = Enum.Font.Gotham
+ProgressLabel.TextXAlignment = Enum.TextXAlignment.Left
+ProgressLabel.Parent = StatusContent
+
+local ProgressBar = Instance.new("Frame")
+ProgressBar.Name = "ProgressBar"
+ProgressBar.Size = UDim2.new(1, 0, 0, 20)
+ProgressBar.Position = UDim2.new(0, 0, 0, 120)
+ProgressBar.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
+ProgressBar.BorderSizePixel = 0
+ProgressBar.Parent = StatusContent
+
+local ProgressBarCorner = Instance.new("UICorner")
+ProgressBarCorner.CornerRadius = UDim.new(0, 5)
+ProgressBarCorner.Parent = ProgressBar
+
+local ProgressFill = Instance.new("Frame")
+ProgressFill.Name = "ProgressFill"
+ProgressFill.Size = UDim2.new(0, 0, 1, 0)
+ProgressFill.BackgroundColor3 = Color3.fromRGB(100, 200, 100)
+ProgressFill.BorderSizePixel = 0
+ProgressFill.Parent = ProgressBar
+
+local ProgressFillCorner = Instance.new("UICorner")
+ProgressFillCorner.CornerRadius = UDim.new(0, 5)
+ProgressFillCorner.Parent = ProgressFill
+
+local RevivesLabel = Instance.new("TextLabel")
+RevivesLabel.Name = "RevivesLabel"
+RevivesLabel.Size = UDim2.new(1, 0, 0, 25)
+RevivesLabel.Position = UDim2.new(0, 0, 0, 150)
+RevivesLabel.BackgroundTransparency = 1
+RevivesLabel.Text = "当前复活数: " .. Revives.Value
+RevivesLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
+RevivesLabel.TextSize = 13
+RevivesLabel.Font = Enum.Font.Gotham
+RevivesLabel.TextXAlignment = Enum.TextXAlignment.Left
+RevivesLabel.Parent = StatusContent
+
+
+-- 开始按钮
+local StartButton = Instance.new("TextButton")
+StartButton.Name = "StartButton"
+StartButton.Size = UDim2.new(1, -20, 0, 35)
+StartButton.Position = UDim2.new(0, 10, 1, -45)
+StartButton.BackgroundColor3 = Color3.fromRGB(100, 200, 100)
+StartButton.Text = "✓ 开始复制"
+StartButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+StartButton.TextSize = 14
+StartButton.Font = Enum.Font.GothamBold
+StartButton.Parent = MainFrame
+
+local StartButtonCorner = Instance.new("UICorner")
+StartButtonCorner.CornerRadius = UDim.new(0, 8)
+StartButtonCorner.Parent = StartButton
+
+-- 按钮悬停效果
+StartButton.MouseEnter:Connect(function()
+    StartButton.BackgroundColor3 = Color3.fromRGB(120, 220, 120)
+end)
+
+StartButton.MouseLeave:Connect(function()
+    StartButton.BackgroundColor3 = Color3.fromRGB(100, 200, 100)
+end)
+
+-- 调试日志面板
+local DebugLogFrame = Instance.new("Frame")
+DebugLogFrame.Name = "DebugLogFrame"
+DebugLogFrame.Size = UDim2.new(1, -20, 0, 80)
+DebugLogFrame.Position = UDim2.new(0, 10, 0, 240)
+DebugLogFrame.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
+DebugLogFrame.BorderSizePixel = 0
+DebugLogFrame.Visible = false
+DebugLogFrame.Parent = MainFrame
+
+local DebugLogCorner = Instance.new("UICorner")
+DebugLogCorner.CornerRadius = UDim.new(0, 10)
+DebugLogCorner.Parent = DebugLogFrame
+
+local DebugLogTitle = Instance.new("TextLabel")
+DebugLogTitle.Name = "DebugLogTitle"
+DebugLogTitle.Size = UDim2.new(1, -16, 0, 20)
+DebugLogTitle.Position = UDim2.new(0, 8, 0, 4)
+DebugLogTitle.BackgroundTransparency = 1
+DebugLogTitle.Text = "📋 调试日志"
+DebugLogTitle.TextColor3 = Color3.fromRGB(100, 200, 255)
+DebugLogTitle.TextSize = 11
+DebugLogTitle.Font = Enum.Font.GothamBold
+DebugLogTitle.TextXAlignment = Enum.TextXAlignment.Left
+DebugLogTitle.Parent = DebugLogFrame
+
+local DebugLogScroll = Instance.new("ScrollingFrame")
+DebugLogScroll.Name = "DebugLogScroll"
+DebugLogScroll.Size = UDim2.new(1, -16, 1, -28)
+DebugLogScroll.Position = UDim2.new(0, 8, 0, 24)
+DebugLogScroll.BackgroundColor3 = Color3.fromRGB(15, 15, 20)
+DebugLogScroll.BorderSizePixel = 0
+DebugLogScroll.ScrollBarThickness = 3
+DebugLogScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+DebugLogScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+DebugLogScroll.Parent = DebugLogFrame
+
+local DebugLogScrollCorner = Instance.new("UICorner")
+DebugLogScrollCorner.CornerRadius = UDim.new(0, 6)
+DebugLogScrollCorner.Parent = DebugLogScroll
+
+local DebugLogList = Instance.new("UIListLayout")
+DebugLogList.Padding = UDim.new(0, 2)
+DebugLogList.SortOrder = Enum.SortOrder.LayoutOrder
+DebugLogList.Parent = DebugLogScroll
+
+local DebugLogPadding = Instance.new("UIPadding")
+DebugLogPadding.PaddingLeft = UDim.new(0, 5)
+DebugLogPadding.PaddingRight = UDim.new(0, 5)
+DebugLogPadding.PaddingTop = UDim.new(0, 5)
+DebugLogPadding.PaddingBottom = UDim.new(0, 5)
+DebugLogPadding.Parent = DebugLogScroll
+
+-- 调试日志函数
+local LogCount = 0
+local function AddDebugLog(message, logType)
+    LogCount = LogCount + 1
+    
+    local logColor = Color3.fromRGB(200, 200, 200)
+    local logPrefix = "ℹ️"
+    
+    if logType == "success" then
+        logColor = Color3.fromRGB(100, 255, 100)
+        logPrefix = "✓"
+    elseif logType == "error" then
+        logColor = Color3.fromRGB(255, 100, 100)
+        logPrefix = "✗"
+    elseif logType == "warning" then
+        logColor = Color3.fromRGB(255, 200, 100)
+        logPrefix = "⚠"
+    end
+    
+    local timestamp = os.date("%H:%M:%S")
+    
+    local LogEntry = Instance.new("TextLabel")
+    LogEntry.Name = "LogEntry_" .. LogCount
+    LogEntry.Size = UDim2.new(1, 0, 0, 18)
+    LogEntry.BackgroundTransparency = 1
+    LogEntry.Text = string.format("[%s] %s %s", timestamp, logPrefix, message)
+    LogEntry.TextColor3 = logColor
+    LogEntry.TextSize = 11
+    LogEntry.Font = Enum.Font.Code
+    LogEntry.TextXAlignment = Enum.TextXAlignment.Left
+    LogEntry.TextWrapped = true
+    LogEntry.LayoutOrder = LogCount
+    LogEntry.Parent = DebugLogScroll
+    
+    -- 自动滚动到底部
+    task.wait()
+    DebugLogScroll.CanvasPosition = Vector2.new(0, DebugLogScroll.AbsoluteCanvasSize.Y)
+end
+
+MainUI.Parent = LocalPlayer.PlayerGui
+
+-- 拖动功能
+local dragging = false
+local dragInput, mousePos, framePos
+
+TitleBar.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        dragging = true
+        mousePos = input.Position
+        framePos = MainFrame.Position
+        
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then
+                dragging = false
+            end
+        end)
+    end
+end)
+
+TitleBar.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseMovement then
+        dragInput = input
+    end
+end)
+
+game:GetService("UserInputService").InputChanged:Connect(function(input)
+    if input == dragInput and dragging then
+        local delta = input.Position - mousePos
+        MainFrame.Position = UDim2.new(
+            framePos.X.Scale,
+            framePos.X.Offset + delta.X,
+            framePos.Y.Scale,
+            framePos.Y.Offset + delta.Y
+        )
+    end
+end)
+
+-- 更新界面的函数
+local function UpdateDebugUI(status, statusColor)
+    StatusLabel.Text = "状态: " .. status
+    StatusLabel.TextColor3 = statusColor or Color3.fromRGB(255, 200, 100)
+    
+    if IsOtherAccountInitialized and OtherPlayer then
+        ConnectionLabel.Text = "对接状态: 已连接 ✓"
+        ConnectionLabel.TextColor3 = Color3.fromRGB(100, 255, 100)
+        OtherPlayerLabel.Text = "对方账号: " .. OtherPlayer.Name
+    else
+        ConnectionLabel.Text = "对接状态: 未连接"
+        ConnectionLabel.TextColor3 = Color3.fromRGB(255, 100, 100)
+    end
+    
+    ProgressLabel.Text = "复制进度: " .. DupeProgress .. " / " .. DuplicationCount
+    local progressPercent = math.clamp(DupeProgress / DuplicationCount, 0, 1)
+    ProgressFill:TweenSize(
+        UDim2.new(progressPercent, 0, 1, 0),
+        Enum.EasingDirection.Out,
+        Enum.EasingStyle.Quad,
+        0.3,
+        true
+    )
+    
+    RevivesLabel.Text = "当前复活数: " .. Revives.Value
+end
+
+-- 监听复活数变化
+Revives:GetPropertyChangedSignal("Value"):Connect(function()
+    UpdateDebugUI("运行中", Color3.fromRGB(100, 255, 100))
+end)
+
+
+-- 开始按钮点击事件
+StartButton.MouseButton1Click:Connect(function()
+    local mainAccount = MainAccountInput.Text
+    local amount = tonumber(AmountInput.Text)
+    
+    if mainAccount == "" then
+        StarterGui:SetCore("SendNotification", {
+            Title = "配置错误",
+            Text = "请输入主账号用户名！",
+            Duration = 3
+        })
+        return
+    end
+    
+    if not amount or amount <= 0 then
+        StarterGui:SetCore("SendNotification", {
+            Title = "配置错误",
+            Text = "请输入有效的复制数量！",
+            Duration = 3
+        })
+        return
+    end
+    
+    -- 保存配置
+    AccountToDuplicateTo = mainAccount
+    DuplicationAmount = amount
+    DuplicationCount = amount
+    IsMainAccount = LocalPlayer.Name == AccountToDuplicateTo
+    Title = IsMainAccount and "复活复制助手 (主账号)" or "复活复制助手 (小号)"
+    ConfigSaved = true
+    
+    -- 更新界面
+    TitleLabel.Text = Title
+    ProgressLabel.Text = "复制进度: 0 / " .. DuplicationCount
+    
+    -- 隐藏配置区域，显示状态区域和调试日志，更新返回按钮
+    ConfigSection.Visible = false
+    StatusSection.Visible = true
+    StartButton.Visible = false
+    DebugLogFrame.Visible = true
+    
+    -- 更新按钮为返回按钮
+    BackButton.Text = "⬅"
+    BackButton.BackgroundColor3 = Color3.fromRGB(255, 150, 50)
+    
+    -- 记录配置信息
+    AddDebugLog("脚本初始化开始", "info")
+    AddDebugLog("主账号: " .. mainAccount, "info")
+    AddDebugLog("复制数量: " .. amount, "info")
+    AddDebugLog("当前账号: " .. LocalPlayer.Name, "info")
+    AddDebugLog("账号类型: " .. (IsMainAccount and "主账号" or "小号"), "success")
+    
+    StarterGui:SetCore("SendNotification", {
+        Title = "配置完成",
+        Text = "配置已保存，开始初始化...",
+        Duration = 3
+    })
+    
+    UpdateDebugUI("初始化中...", Color3.fromRGB(255, 200, 100))
+    ScriptStarted = true
+end)
+
+-- 等待用户配置
+repeat task.wait() until ConfigSaved
+
+-- 配置完成后，将返回按钮改为关闭按钮（脚本即将启动）
+BackButton.Text = "X"
+BackButton.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
+AddDebugLog("配置已锁定，脚本开始运行", "success")
+
+--// 通信系统 (感谢 vynixu 提供的 TextChatService 方法)
+local Communication = TextChatService.TextChannels.RBXGeneral
+
+local function SendPacket(PacketName)
+    local PacketData = `{PacketPrefix}{PacketName}`
+    Communication:SendAsync("", PacketData)
+    return PacketData
+end
+
+TextChatService.MessageReceived:Connect(function(message: TextChatMessage)
+    local packetData = message.Metadata
+    local textSource = message.TextSource
+
+    if
+        not packetData or not textSource or
+        packetData:sub(1, #PacketPrefix) ~= PacketPrefix or
+        textSource.UserId == LocalPlayer.UserId
+    then
+        return
+    end
+    
+    local sender = Players:GetPlayerByUserId(textSource.UserId)
+    local packetName = packetData:sub(#PacketPrefix + 1)
+
+    if packetName == "Init" then
+        if IsOtherAccountInitialized then
+            return
+        end
+
+        IsOtherAccountInitialized = true
+        OtherPlayer = sender
+        
+        -- 向另一个客户端回复此账号已初始化
+        SendPacket("Init")
+        
+        AddDebugLog("收到初始化包来自: " .. sender.Name, "success")
+        AddDebugLog("发送初始化响应包", "info")
+        AddDebugLog("双账号连接成功！", "success")
+
+        StarterGui:SetCore("SendNotification", {
+            Title = Title,
+            Text = `{sender.Name} 已初始化，开始复制流程...`,
+            Duration = 5
+        })
+        
+        UpdateDebugUI("已连接到 " .. sender.Name, Color3.fromRGB(100, 255, 100))
+    end
+    
+    if not IsOtherAccountInitialized then
+        return
+    end
+
+    if packetName == "SendReviveStandardToMe" then
+        IsGiftingRevive = true
+
+        if OtherPlayer:GetAttribute("Alive") == true then
+            StarterGui:SetCore("SendNotification", {
+                Title = Title,
+                Text = "等待另一个账号死亡...",
+                Duration = 5
+            })
+
+            OtherPlayer:GetAttributeChangedSignal("Alive"):Wait()
+        end
+
+        task.wait(2.5)
+        ReviveFriendEvent:FireServer(OtherPlayer.Name)
+
+        StarterGui:SetCore("SendNotification", {
+            Title = Title,
+            Text = "复活已发送到小号。现在用你的小号重新加入新游戏。",
+            Duration = 5
+        })
+    end
+end)
+
+--// 向另一个账号发送初始化消息
+AddDebugLog("发送初始化包到聊天频道", "info")
+SendPacket("Init")
+UpdateDebugUI("等待另一个账号初始化...", Color3.fromRGB(255, 200, 100))
+AddDebugLog("等待另一个账号响应...", "warning")
+
+StarterGui:SetCore("SendNotification", {
+    Title = Title,
+    Text = "等待另一个账号初始化...",
+    Duration = 5
+})
+
+repeat task.wait() until IsOtherAccountInitialized
+UpdateDebugUI("初始化完成", Color3.fromRGB(100, 255, 100))
+AddDebugLog("初始化阶段完成，准备开始复制流程", "success")
+
+--// 函数
+local function AttemptToKillLocalPlayer()
+    if LatestRoom.Value == 0 then
+        StarterGui:SetCore("SendNotification", {
+            Title = "复活复制助手",
+            Text = "请先打开一扇门",
+            Duration = 5
+        })
+
+        LatestRoom:GetPropertyChangedSignal("Value"):Wait()
+    end
+
+    if replicatesignal then
+        replicatesignal(LocalPlayer.Kill)
+    else
+        StarterGui:SetCore("SendNotification", {
+            Title = "复活复制助手",
+            Text = "你的执行器不支持 replicatesignal，请手动死亡",
+            Duration = 5
+        })
+        LocalPlayer.Character.Humanoid.Died:Wait()
+    end
+
+    StarterGui:SetCore("SendNotification", {
+        Title = "复活复制助手",
+        Text = "让你的小号尝试复活你。(多点击几次)",
+        Duration = 5
+    })
+end
+
+--// 主逻辑
+
+--// 赠送 1 个复活给小号的流程
+if Revives.Value == 0 and not IsMainAccount then
+    SendPacket("SendReviveStandardToMe")
+    IsGiftingRevive = true
+
+    AttemptToKillLocalPlayer()
+    
+    StarterGui:SetCore("SendNotification", {
+        Title = Title,
+        Text = "等待另一个账号赠送复活给你...",
+        Duration = 5
+    })
+    
+    local AcceptReviveThread = task.spawn(function()
+        while task.wait() do
+            VirtualInputManager:SendKeyEvent(
+                true,
+                Enum.KeyCode.Return,
+                false,
+                game
+            )
+        end
+    end)
+
+    Revives:GetPropertyChangedSignal("Value"):Wait()
+    coroutine.close(AcceptReviveThread)
+    task.wait(0.05)
+    game:Shutdown()
+    return
+end
+
+--// 我们考虑到通信延迟，所以向用户发送通知
+--// 如果延迟太高，那就... 技术问题
+StarterGui:SetCore("SendNotification", {
+    Title = Title,
+    Text = "请等待 5 秒以确保通信已正确建立。",
+    Duration = 5
+})
+task.wait(5)
+
+--// 如果正在赠送，我们不想中断赠送流程
+if IsGiftingRevive then
+    return
+end
+
+--// 主账号必须死亡。
+if IsMainAccount then
+    AddDebugLog("进入主账号模式", "info")
+    UpdateDebugUI("主账号模式 - 等待接收复活", Color3.fromRGB(100, 200, 255))
+    
+    local function OnObtainRevive(...)
+        ReviveObtainedAmount += 1
+        DupeProgress = ReviveObtainedAmount
+        UpdateDebugUI("接收复活中...", Color3.fromRGB(100, 255, 100))
+        
+        -- 每50次记录一次日志
+        if ReviveObtainedAmount % 50 == 0 then
+            AddDebugLog("已接收 " .. ReviveObtainedAmount .. " 个复活", "success")
+        end
+
+        if ReviveObtainedAmount > (DuplicationCount * 0.85) then
+            AddDebugLog("复制完成！总计: " .. ReviveObtainedAmount, "success")
+            UpdateDebugUI("复制完成！", Color3.fromRGB(100, 255, 100))
+            return true
+        end
+
+        task.wait(9e9)
+
+        return true
+    end
+
+    if hookmetamethod then
+        local mtHook; mtHook = hookmetamethod(game, "__newindex", function(...)
+            local self, key = ...
+    
+            if rawequal(self, ObtainReviveEvent) and key == "OnClientInvoke" then
+                if not checkcaller() then
+                    return
+                end
+            end
+    
+            return mtHook(...)
+        end)
+    else
+        -- 可能不起作用，说实话我也不确定
+        task.defer(function()
+            while task.wait() do
+                ObtainReviveEvent.OnClientInvoke = OnObtainRevive
+            end
+        end)
+    end
+
+    ObtainReviveEvent.OnClientInvoke = OnObtainRevive
+
+    AddDebugLog("设置复活接收钩子", "info")
+    AttemptToKillLocalPlayer()
+    AddDebugLog("主账号已死亡，等待小号发送复活", "warning")
+    UpdateDebugUI("等待小号发送复活...", Color3.fromRGB(255, 200, 100))
+else
+    AddDebugLog("进入小号模式", "info")
+    UpdateDebugUI("小号模式 - 准备发送复活", Color3.fromRGB(100, 200, 255))
+    
+    if OtherPlayer:GetAttribute("Alive") then
+        AddDebugLog("等待主账号死亡...", "warning")
+        StarterGui:SetCore("SendNotification", {
+            Title = Title,
+            Text = "等待另一个账号死亡...",
+            Duration = 5
+        })
+
+        OtherPlayer:GetAttributeChangedSignal("Alive"):Wait()
+        AddDebugLog("主账号已死亡，准备发送复活", "success")
+    end
+
+    for i = 1, 5 do
+        StarterGui:SetCore("SendNotification", {
+            Title = Title,
+            Text = `{6 - i} 秒后开始复制...`,
+            Duration = 1
+        })
+        task.wait(1)
+    end
+
+    AddDebugLog("开始发送复活到主账号", "info")
+    UpdateDebugUI("正在发送复活...", Color3.fromRGB(100, 255, 100))
+    
+    for i = 1, DuplicationCount do
+        ReviveFriendEvent:FireServer(OtherPlayer.Name)
+        DupeProgress = i
+        
+        -- 每100次更新一次界面和日志，避免卡顿
+        if i % 100 == 0 then
+            UpdateDebugUI("正在发送复活... (" .. i .. "/" .. DuplicationCount .. ")", Color3.fromRGB(100, 255, 100))
+            AddDebugLog("已发送 " .. i .. " / " .. DuplicationCount .. " 个复活", "info")
+            task.wait()
+        end
+    end
+
+    AddDebugLog("所有复活已发送完毕！", "success")
+    UpdateDebugUI("复制完成！", Color3.fromRGB(100, 255, 100))
+    
+    StarterGui:SetCore("SendNotification", {
+        Title = Title,
+        Text = "复制完成！",
+        Duration = 5
+    })
+end
